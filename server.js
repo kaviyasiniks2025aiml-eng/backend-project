@@ -6,6 +6,7 @@ import cors from "cors";
 import http from "http";
 import { Server } from "socket.io";
 
+import authRoutes from "./routes/authRoutes.js";
 import foodRoutes from "./routes/foodRoutes.js";
 import orderRoutes from "./routes/orderRoutes.js";
 
@@ -16,23 +17,53 @@ const server = http.createServer(app);
 
 const PORT = process.env.PORT || 5001;
 
-// Allowed frontend URLs
+const defaultAllowedOrigins = [
+  "https://final-project-iota-sand.vercel.app",
+  "https://final-project-g6ph3w5w6-kaviya-b256.vercel.app",
+];
 const allowedOrigins = [
-  "http://localhost:5173",
-  "https://final-project-iota-sand.vercel.app"
+  ...new Set([
+    ...defaultAllowedOrigins,
+    ...(process.env.ALLOWED_ORIGINS || "")
+  .split(",")
+  .map((origin) => origin.trim())
+      .filter(Boolean),
+  ]),
 ];
 
 // CORS configuration
 const corsOptions = {
   origin: (origin, callback) => {
-    // Allow requests without an Origin header (e.g. API tools)
-    if (!origin || allowedOrigins.includes(origin)) {
-      callback(null, true);
-    } else {
-      callback(new Error("Not allowed by CORS"));
+    // Allow Postman and requests without Origin
+    if (!origin) {
+      return callback(null, true);
     }
+
+    // Allow localhost on any port
+    const isLocalhost =
+      /^http:\/\/localhost:\d+$/.test(origin) ||
+      /^http:\/\/127\.0\.0\.1:\d+$/.test(origin);
+
+    // Allow deployed frontend
+    const isDeployed = allowedOrigins.includes(origin);
+
+    if (isLocalhost || isDeployed) {
+      return callback(null, true);
+    }
+
+    console.log("Blocked CORS origin:", origin);
+    return callback(new Error("Not allowed by CORS"));
   },
-  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+
+  methods: [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    "OPTIONS"
+  ],
+
   credentials: true
 };
 
@@ -72,6 +103,7 @@ app.get("/api/health", (req, res) => {
 });
 
 // API routes
+app.use("/api/auth", authRoutes);
 app.use("/api/foods", foodRoutes);
 app.use("/api/orders", orderRoutes);
 
@@ -79,7 +111,8 @@ app.use("/api/orders", orderRoutes);
 app.use((req, res) => {
   res.status(404).json({
     success: false,
-    message: "API route not found"
+    message: "API route not found",
+    requestedURL: req.originalUrl
   });
 });
 
@@ -92,11 +125,14 @@ io.on("connection", (socket) => {
   });
 });
 
-// Start backend
+// Start backend server
 async function startServer() {
   try {
     if (!process.env.MONGODB_URI) {
-      throw new Error("MONGODB_URI is missing in environment variables");
+      throw new Error("MONGODB_URI is missing in backend .env");
+    }
+    if (!process.env.JWT_SECRET) {
+      throw new Error("JWT_SECRET is missing in backend .env");
     }
 
     await mongoose.connect(process.env.MONGODB_URI);
